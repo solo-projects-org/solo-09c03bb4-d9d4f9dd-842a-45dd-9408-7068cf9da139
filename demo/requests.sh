@@ -35,28 +35,55 @@ curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
   ]}"
 echo
 
-echo "=== 5. correct one ticket (PUT by month + ticket_no), then trial again"
+echo "=== 5. offsetting entries keep the fractional remainder (decimal, not float)"
+# 1,000,000 USD at the 6.90 endpoint is exactly 6,900,000 CNY; against a CNY
+# leg of 6,900,000.01 the net is a -0.01 remainder that must survive exactly.
+curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
+  \"month\": \"$MONTH\",
+  \"balances\": [
+    {\"currency\": \"USD\", \"amount\": \"1000000\"},
+    {\"currency\": \"CNY\", \"amount\": \"-6900000.01\"}
+  ]}"
+echo
+
+echo "=== 6. fixed-parity foreign group with zero net is allowed through"
+# CHF and SGD are quoted only against each other (no CNY link anywhere).  With
+# 1 CHF = 0.90 SGD fixed, +100 CHF / -90 SGD net to zero, so the trial returns
+# a zero CNY contribution instead of a missing-chain block.
+post_quote Q-CHFSGD-001 CHF SGD 0.90 0.90
+curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
+  \"month\": \"$MONTH\",
+  \"balances\": [
+    {\"currency\": \"CHF\", \"amount\": \"100\"},
+    {\"currency\": \"SGD\", \"amount\": \"-90\"}
+  ]}"
+echo
+
+echo "=== 7. the same group with a NON-zero net is paused (missing chain)"
+curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
+  \"month\": \"$MONTH\",
+  \"balances\": [
+    {\"currency\": \"CHF\", \"amount\": \"100\"},
+    {\"currency\": \"SGD\", \"amount\": \"-80\"}
+  ]}"
+echo
+
+echo "=== 8. correct one ticket (PUT by month + ticket_no), then trial again"
 curl -sS -X PUT "$BASE/quotes/$MONTH/Q-USD-001" -H 'Content-Type: application/json' -d "{
   \"base_ccy\": \"USD\", \"quote_ccy\": \"CNY\", \"rate_min\": \"7.00\", \"rate_max\": \"7.20\"}"
 echo
 curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
   \"month\": \"$MONTH\",
-  \"balances\": [{\"currency\": \"USD\", \"amount\": \"1000000\"}, {\"currency\": \"CNY\", \"amount\": \"-1200000\"}]}"
+  \"balances\": [{\"currency\": \"USD\", \"amount\": \"1000000\"}, {\"currency\": \"CNY\", \"amount\": \"-6900000.01\"}]}"
 echo
 
-echo "=== 6. revert that correction; the old rate is back in force"
+echo "=== 9. revert that correction; the old rate is back in force"
 curl -sS -X POST "$BASE/quotes/$MONTH/Q-USD-001/revert"; echo
 curl -sS "$BASE/quotes/$MONTH/Q-USD-001/history"; echo
 
-echo "=== 7. missing chain: CHF/SGD are quoted to each other but never to CNY"
-post_quote Q-CHF-001 CHF SGD 1.40 1.50
-post_quote Q-SGD-001 SGD CHF 0.66 0.71
+echo "=== 10. contradictory quotes in a zero-net group still pause the trial (409)"
+post_quote Q-CHFSGD-002 CHF SGD 0.80 0.80
 curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
-  \"month\": \"$MONTH\", \"balances\": [{\"currency\": \"CHF\", \"amount\": \"10\"}, {\"currency\": \"USD\", \"amount\": \"1\"}]}"
-echo
-
-echo "=== 8. contradictory quotes in one group pause the trial (409)"
-post_quote Q-EUR-002 EUR CNY 9.0 10.0
-curl -sS -X POST "$BASE/trials" -H 'Content-Type: application/json' -d "{
-  \"month\": \"$MONTH\", \"balances\": [{\"currency\": \"EUR\", \"amount\": \"10\"}]}"
+  \"month\": \"$MONTH\",
+  \"balances\": [{\"currency\": \"CHF\", \"amount\": \"100\"}, {\"currency\": \"SGD\", \"amount\": \"-90\"}]}"
 echo
